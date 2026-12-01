@@ -84,3 +84,19 @@ test('controllers: getStatus sem chave config duplicada', () => {
     const status = src.slice(src.indexOf('getStatus: (req, res)'), src.indexOf('saveConfig:'));
     assert.equal((status.match(/config: safeConfig/g) || []).length, 1);
 });
+
+// ── v3.10.0: Electron com suporte e pacote sem arquivos locais ──────────────
+
+test('Electron com suporte (44+) e electron-updater atualizado', () => {
+    const pkg = JSON.parse(ler('package.json'));
+    const major = (v) => Number(String(v).replace(/^[^\d]*/, '').split('.')[0]);
+    assert.ok(major(pkg.devDependencies.electron) >= 44, pkg.devDependencies.electron);
+    assert.ok(major(pkg.devDependencies['electron-builder']) >= 26);
+    const [, minor] = pkg.dependencies['electron-updater'].replace(/^[^\d]*/, '').split('.').map(Number);
+    assert.ok(minor >= 8, pkg.dependencies['electron-updater']);
+});
+
+test('pacote não leva log local, scripts nem relatórios (.md)', () => {
+    const files = JSON.parse(ler('package.json')).build.files;
+    for (const f of ['!data/**', '!scripts/**', '!*.md', '!test/**']) assert.ok(files.includes(f), f);
+});
