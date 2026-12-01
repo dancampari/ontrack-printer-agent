@@ -248,8 +248,8 @@ async function saveNewPassword() {
     try {
         const response = await fetch('/config', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: new URLSearchParams(configData)
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(configData)
         });
 
         if (response.ok) {
@@ -384,7 +384,7 @@ async function refreshPrinters() {
             sel.innerHTML = '<option value="">Nenhuma impressora encontrada</option>';
             showToast('Nenhuma Impressora', 'Não foram encontradas impressoras USB no sistema', 'warning');
         } else {
-            sel.innerHTML = list.map(p => `<option value="${p.Name}">${p.Name}</option>`).join('');
+            fillPrinterOptions(sel, list);
             showToast('Impressoras Carregadas', `${list.length} impressora(s) encontrada(s)`, 'success');
         }
     } catch (e) {
@@ -401,11 +401,23 @@ async function loadPrintersAndSelect(currentName) {
         if (list.length === 0) {
             sel.innerHTML = '<option value="">Nenhuma impressora encontrada</option>';
         } else {
-            sel.innerHTML = list.map(p => `<option value="${p.Name}" ${p.Name === currentName ? 'selected' : ''}>${p.Name}</option>`).join('');
+            fillPrinterOptions(sel, list, currentName);
         }
     } catch (e) {
-        sel.innerHTML = `<option value="${currentName}" selected>${currentName}</option>`;
+        fillPrinterOptions(sel, currentName ? [{ Name: currentName }] : [], currentName);
     }
+}
+
+// Nomes de impressora vêm do Windows e do banco: montados como texto, nunca
+// como HTML (um nome com <img onerror> rodaria script nesta tela).
+function fillPrinterOptions(sel, list, currentName) {
+    sel.replaceChildren(...list.map((p) => {
+        const opt = document.createElement('option');
+        opt.value = String(p.Name);
+        opt.textContent = String(p.Name);
+        if (currentName !== undefined && p.Name === currentName) opt.selected = true;
+        return opt;
+    }));
 }
 
 async function handleConfigSubmit(event) {
@@ -417,10 +429,8 @@ async function handleConfigSubmit(event) {
     try {
         const response = await fetch('/config', {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/x-www-form-urlencoded',
-            },
-            body: new URLSearchParams(data)
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(data)
         });
 
         if (response.ok) {
@@ -653,7 +663,7 @@ function updateLogs(logs, config, printerStatus) { // UPDATED SIGNATURE
                 <div class="log-config-label">CONFIGURAÇÃO ATUAL</div>
                 <div class="log-config-content">
                     <span class="material-symbols-outlined log-config-icon">lan</span>
-                    <span class="log-config-text">Impressora de Rede: <strong>${escapeHtml(nickname)}</strong> | IP: ${escapeHtml(displayIp)}:${displayPort}</span>
+                    <span class="log-config-text">Impressora de Rede: <strong>${escapeHtml(nickname)}</strong> | IP: ${escapeHtml(displayIp)}:${escapeHtml(displayPort)}</span>
                 </div>
             </div>
         `;

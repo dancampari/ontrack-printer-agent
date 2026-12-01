@@ -8,7 +8,7 @@ const socket = require('../core/socket');
 const logger = require('../utils/logger');
 const pshost = require('../core/pshost');
 const wsBroadcast = require('../core/wsBroadcast');
-const { safePrinterName } = require('../utils/printerValidator');
+const { safePrinterName, isValidPrinterName } = require('../utils/printerValidator');
 const pkg = require('../../package.json');
 
 // Cache leve para /api/printers — evita PowerShell em cada poll do frontend.
@@ -176,7 +176,26 @@ const Controllers = {
 
     // Rota: POST /config
     saveConfig: async (req, res) => {
-        const { printerType, printerName, printerIp, printerPort, printerNickname } = req.body;
+        const { printerType, printerName, printerIp, printerPort, printerNickname } = req.body || {};
+
+        // v3.9.9: valida antes de gravar no banco (o nome vai para o PowerShell).
+        if (printerType !== 'usb' && printerType !== 'network') {
+            return res.status(400).json({ ok: false, error: 'Tipo de impressora inválido.' });
+        }
+        if (printerType === 'usb' && !isValidPrinterName(printerName)) {
+            return res.status(400).json({ ok: false, error: 'Nome de impressora inválido.' });
+        }
+        if (printerType === 'network') {
+            if (printerNickname && !isValidPrinterName(printerNickname)) {
+                return res.status(400).json({ ok: false, error: 'Apelido da impressora inválido.' });
+            }
+            if (typeof printerIp !== 'string' || !/^\d{1,3}(\.\d{1,3}){3}$/.test(printerIp.trim())) {
+                return res.status(400).json({ ok: false, error: 'IP da impressora inválido.' });
+            }
+            if (printerPort && !/^\d{1,5}$/.test(String(printerPort).trim())) {
+                return res.status(400).json({ ok: false, error: 'Porta da impressora inválida.' });
+            }
+        }
 
         const newConfig = {
             printerType,
@@ -512,7 +531,7 @@ p { margin: 2px 0; }
 <div class="line"></div>
 <p class="center">Assinatura: ___________________</p>
 <p class="center" style="margin-top:6px; font-size:10px;">Impresso em: ${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}</p>
-<p class="center" style="margin-top:4px; font-size:9px; color:#666;">OnTrack — Agente de Impressão v3.9.6</p>
+<p class="center" style="margin-top:4px; font-size:9px; color:#666;">OnTrack — Agente de Impressão v${pkg.version}</p>
 </body></html>`;
 
         const fs = require('fs');

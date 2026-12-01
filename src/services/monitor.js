@@ -2,6 +2,7 @@ const net = require('net');
 const logger = require('../utils/logger');
 const state = require('../config/state');
 const pshost = require('../core/pshost');
+const { isValidPrinterName } = require('../utils/printerValidator');
 
 /**
  * Monitor enxuto.
@@ -192,18 +193,25 @@ class Monitor {
      * Substitui as 3 chamadas anteriores (getPrinterStatus, getPrinterHostAddress, Get-PrintJob).
      */
     async _getUsbStatus(printerName) {
-        // PowerShell escape simples — sanitização extra é feita acima
-        const safe = printerName.replace(/'/g, "''");
+        // v3.9.9: o nome vem do banco/tela. Recusa controles e quebras de linha
+        // e passa o valor codificado (psString), nunca colado no comando.
+        if (!isValidPrinterName(printerName)) {
+            throw new Error('Nome de impressora inválido na configuração.');
+        }
+        const nameExpr = pshost.psString(printerName.trim());
 
         // Atenção: $host é variável automática read-only do PowerShell (objeto Host
-        // do shell). Por isso usamos $portHost.
+        // do shell). Por isso usamos $portHost. No filtro WMI (WQL), \ e ' são
+        // escapados com \ — vale para impressoras de rede (\\servidor\fila).
         const cmd = `
-$p = Get-WmiObject -Class Win32_Printer -Filter "Name='${safe}'" -ErrorAction SilentlyContinue
+$name = ${nameExpr}
+$wql = $name.Replace('\\', '\\\\').Replace("'", "\\'")
+$p = Get-WmiObject -Class Win32_Printer -Filter "Name='$wql'" -ErrorAction SilentlyContinue
 if (-not $p) { $null } else {
-  $j = @(Get-PrintJob -PrinterName '${safe}' -ErrorAction SilentlyContinue)
+  $j = @(Get-PrintJob -PrinterName $name -ErrorAction SilentlyContinue)
   $portHost = $null
   try {
-    $port = Get-Printer -Name '${safe}' -ErrorAction SilentlyContinue | Get-PrinterPort -ErrorAction SilentlyContinue
+    $port = Get-Printer -Name $name -ErrorAction SilentlyContinue | Get-PrinterPort -ErrorAction SilentlyContinue
     if ($port -and $port.PrinterHostAddress -match '^\\d+\\.\\d+\\.\\d+\\.\\d+$') { $portHost = $port.PrinterHostAddress }
   } catch {}
   [PSCustomObject]@{

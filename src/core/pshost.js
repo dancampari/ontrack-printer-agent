@@ -174,6 +174,11 @@ class PSHost {
      * Use { raw: true } para snippets que controlam o próprio output.
      */
     async run(command, { raw = false, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
+        // v3.9.9: o separador de blocos dentro do comando faria o REPL executar
+        // o que vem depois como um bloco novo, fora do try. Nunca é legítimo.
+        if (typeof command !== 'string' || command.includes(BLOCK_TERMINATOR)) {
+            throw new Error('PSHost: comando recusado (contém o separador de blocos).');
+        }
         if (!this.proc) this.start();
         if (!this.ready) await this.waitReady();
 
@@ -303,4 +308,20 @@ class PSHost {
     }
 }
 
-module.exports = new PSHost();
+/**
+ * Texto vindo de fora (nome de impressora, caminho) como expressão PowerShell
+ * segura: o valor viaja em base64 (só A-Z a-z 0-9 + / =) e é decodificado lá
+ * dentro. Nada do conteúdo é interpretado pelo PowerShell — nem aspas, nem $,
+ * nem crase, nem quebra de linha.
+ *
+ *   `$p = ${psString(nome)}`  →  $p = ([System.Text.Encoding]::UTF8.GetString(...))
+ */
+function psString(value) {
+    const b64 = Buffer.from(String(value), 'utf8').toString('base64');
+    return `([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${b64}')))`;
+}
+
+const instance = new PSHost();
+instance.psString = psString;
+instance.BLOCK_TERMINATOR = BLOCK_TERMINATOR;
+module.exports = instance;

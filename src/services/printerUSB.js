@@ -6,6 +6,7 @@ const iconv = require('iconv-lite');
 const logger = require('../utils/logger');
 const state = require('../config/state');
 const pshost = require('../core/pshost');
+const { isValidPrinterName } = require('../utils/printerValidator');
 
 /**
  * PrinterUSB — impressão raw (ZPL/ESC-POS) via Winspool API.
@@ -104,13 +105,10 @@ class PrinterUSB {
             tempFilePath = path.join(os.tmpdir(), `${stem}.${ext}`);
             fs.writeFileSync(tempFilePath, bufferData);
 
-            const safeName = printerName.replace(/'/g, "''");
-            const safePath = tempFilePath.replace(/'/g, "''");
-
             // RawPrinterHelper já está carregado no PSHost (via preamble registrado no boot).
-            // Aqui só executamos a chamada estática.
+            // Aqui só executamos a chamada estática. Nome e caminho vão codificados.
             const out = (await pshost.run(
-                `if ([RawPrinterHelper]::SendFile('${safeName}', '${safePath}')) { [Console]::WriteLine('SUCCESS') } else { [Console]::WriteLine('ERROR_SPOOLER') }`,
+                `if ([RawPrinterHelper]::SendFile(${pshost.psString(printerName)}, ${pshost.psString(tempFilePath)})) { [Console]::WriteLine('SUCCESS') } else { [Console]::WriteLine('ERROR_SPOOLER') }`,
                 { raw: true, timeoutMs: 15_000 }
             )).trim();
 
@@ -141,9 +139,11 @@ class PrinterUSB {
         //  - Get-PrintJob/Remove-PrintJob podem falhar se o usuário não tem
         //    permissão de spooler.
         // Fallback via WMI cobre o "tirar do offline" quando Resume-Printer não existe.
-        const safe = printerName.replace(/'/g, "''");
+        // v3.9.9: mesmo cuidado do monitor — valida e passa o nome codificado.
+        if (!isValidPrinterName(printerName)) throw new Error('Nome de impressora inválido na configuração.');
         const script = `
-$p = '${safe}'
+$p = ${pshost.psString(printerName.trim())}
+$wql = $p.Replace('\\', '\\\\').Replace("'", "\\'")
 $jobsCount = 0
 try {
   $jobsCount = (Get-PrintJob -PrinterName $p -ErrorAction SilentlyContinue | Measure-Object).Count
@@ -160,7 +160,7 @@ try {
 } catch {}
 if (-not $resumed) {
   try {
-    $wmi = Get-WmiObject -Class Win32_Printer -Filter "Name='$p'" -ErrorAction SilentlyContinue
+    $wmi = Get-WmiObject -Class Win32_Printer -Filter "Name='$wql'" -ErrorAction SilentlyContinue
     if ($wmi -and $wmi.WorkOffline) {
       $wmi.WorkOffline = $false
       [void]$wmi.Put()

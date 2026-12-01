@@ -28,14 +28,12 @@ class State {
             successJobs: 0,
             failedJobs: 0,
             lastJobTime: null,
-            lastJobTime: null,
             uptime: 0
         };
 
         this.printerStatus = {
             isOnline: false,
             message: 'Aguardando diagnóstico...',
-            lastCheck: new Date(),
             lastCheck: new Date(),
             pendingJobs: 0,
             isBusy: false
@@ -55,9 +53,19 @@ class State {
     setConfig(config) {
         // Mapeamento seguro do banco para o estado interno
         if (!config) return;
+        // v3.9.9: o banco pode ser alterado por qualquer usuário da empresa com
+        // permissão em printer_settings. Nome ou identificador com caractere de
+        // controle / quebra de linha é descartado (iria para o PowerShell).
+        const { isValidPrinterName } = require('../utils/printerValidator');
+        const clean = (v) => (v == null || isValidPrinterName(v) ? v : null);
+        const name = clean(config.name);
+        const identifier = clean(config.printer_identifier);
+        if (name !== config.name || identifier !== config.printer_identifier) {
+            require('../utils/logger').warn('CONFIG', 'Configuração do banco recusada: nome ou identificador da impressora inválido.');
+        }
         this.currentConfig.printerType = config.printer_type;
-        this.currentConfig.printerIdentifier = config.printer_identifier;
-        this.currentConfig.printerName = config.name;
+        this.currentConfig.printerIdentifier = identifier;
+        this.currentConfig.printerName = name;
     }
 
     isAuthenticated() {

@@ -23,7 +23,19 @@ let heartbeatTimer = null;
 
 function attach(httpServer, { version } = {}) {
     if (wss) return;
-    wss = new WebSocketServer({ server: httpServer, path: '/ws' });
+    // v3.9.9: mesma regra de Host/Origin do HTTP. Sem isso, qualquer site lia
+    // o status e a configuração da impressora pelo WebSocket.
+    const { isAllowedUpgrade } = require('../api/requestGuard');
+    wss = new WebSocketServer({
+        server: httpServer,
+        path: '/ws',
+        verifyClient: ({ req }) => {
+            const address = httpServer.address();
+            const ok = isAllowedUpgrade(req, address && typeof address === 'object' ? address.port : undefined);
+            if (!ok) logger.warn('WS', `Conexão recusada (origem ${String(req.headers.origin).slice(0, 80)})`);
+            return ok;
+        },
+    });
 
     wss.on('connection', (ws) => {
         clients.add(ws);

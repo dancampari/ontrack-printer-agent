@@ -229,11 +229,12 @@ test('UPDATE-UX: controllers.js tem updateStatus/Check/Download/Install/Skip', (
 
 test('UPDATE-UX: server.js registra rotas REST de update', () => {
     const src = root('api/server.js');
-    assert.match(src, /app\.get\(['"]\/api\/update['"],\s*Controllers\.updateStatus\)/);
-    assert.match(src, /app\.post\(['"]\/api\/update\/check['"],\s*Controllers\.updateCheck\)/);
-    assert.match(src, /app\.post\(['"]\/api\/update\/download['"],\s*Controllers\.updateDownload\)/);
-    assert.match(src, /app\.post\(['"]\/api\/update\/install['"],\s*Controllers\.updateInstall\)/);
-    assert.match(src, /app\.post\(['"]\/api\/update\/skip['"],\s*Controllers\.updateSkip\)/);
+    // v3.9.9: todas só para a tela do agent (agentUiOnly).
+    assert.match(src, /app\.get\(['"]\/api\/update['"],\s*agentUiOnly,\s*Controllers\.updateStatus\)/);
+    assert.match(src, /app\.post\(['"]\/api\/update\/check['"],\s*agentUiOnly,\s*Controllers\.updateCheck\)/);
+    assert.match(src, /app\.post\(['"]\/api\/update\/download['"],\s*agentUiOnly,\s*Controllers\.updateDownload\)/);
+    assert.match(src, /app\.post\(['"]\/api\/update\/install['"],\s*agentUiOnly,\s*Controllers\.updateInstall\)/);
+    assert.match(src, /app\.post\(['"]\/api\/update\/skip['"],\s*agentUiOnly,\s*Controllers\.updateSkip\)/);
 });
 
 test('UPDATE-UX: public/index.html tem updateModal (não banner permanente)', () => {
