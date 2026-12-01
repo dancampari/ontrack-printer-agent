@@ -9,7 +9,7 @@
     "start": "electron .",
     "dist": "electron-builder",
     "release": "electron-builder --publish always",
-    "test": "node --test test/regression.test.js test/printer-validator.test.js test/pshost.test.js test/printer-usb.test.js test/monitor-queries.test.js test/ws-broadcast.test.js test/security-v399.test.js",
+    "test": "node --test --test-concurrency=1 test/regression.test.js test/printer-validator.test.js test/pshost.test.js test/printer-usb.test.js test/monitor-queries.test.js test/ws-broadcast.test.js test/security-v399.test.js",
     "predist": "npm test",
     "prerelease": "npm test"
   },
