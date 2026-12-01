@@ -51,8 +51,27 @@ function safePrinterName(...candidates) {
     return null;
 }
 
+/**
+ * v3.9.11 (item 7 da auditoria): impressora "de rede" só em endereço da rede local.
+ * Antes, quem alterasse printer_settings podia apontar para um IP na internet, que
+ * passava a receber os recibos em formato bruto.
+ * Aceita 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 e 169.254.0.0/16.
+ */
+function isPrivateIPv4(ip) {
+    if (typeof ip !== 'string') return false;
+    const m = ip.trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (!m) return false;
+    const [a, b, c, d] = m.slice(1).map(Number);
+    if ([a, b, c, d].some((n) => n > 255)) return false;
+    return a === 10
+        || (a === 172 && b >= 16 && b <= 31)
+        || (a === 192 && b === 168)
+        || (a === 169 && b === 254);
+}
+
 module.exports = {
     isValidPrinterName,
     safePrinterName,
+    isPrivateIPv4,
     MAX_PRINTER_NAME_LENGTH,
 };

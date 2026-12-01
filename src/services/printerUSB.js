@@ -145,11 +145,16 @@ class PrinterUSB {
 $p = ${pshost.psString(printerName.trim())}
 $wql = $p.Replace('\\', '\\\\').Replace("'", "\\'")
 $jobsCount = 0
+# v3.9.11 (item 13): só os trabalhos deste usuário do Windows. Antes apagava a
+# fila inteira, inclusive o que outros programas e pessoas mandaram para a mesma
+# impressora (ex.: Brother compartilhada no escritório).
+$meus = @()
 try {
-  $jobsCount = (Get-PrintJob -PrinterName $p -ErrorAction SilentlyContinue | Measure-Object).Count
+  $meus = @(Get-PrintJob -PrinterName $p -ErrorAction SilentlyContinue | Where-Object { $_.UserName -eq $env:USERNAME })
+  $jobsCount = $meus.Count
 } catch {}
 try {
-  Get-PrintJob -PrinterName $p -ErrorAction SilentlyContinue | Remove-PrintJob -ErrorAction SilentlyContinue
+  $meus | Remove-PrintJob -ErrorAction SilentlyContinue
 } catch {}
 $resumed = $false
 try {

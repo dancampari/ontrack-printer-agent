@@ -26,6 +26,9 @@ const PORT = CONSTANTS.HTTP_PORT;
 
 const ALLOWED_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
 const AGENT_ORIGINS = new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
+const DEV_ORIGINS = new Set(
+    [3000, 3005].flatMap((porta) => [`http://localhost:${porta}`, `http://127.0.0.1:${porta}`])
+);
 
 /** Origens do sistema web que podem pedir impressão direta. */
 function isAllowedWebOrigin(origin) {
@@ -34,9 +37,9 @@ function isAllowedWebOrigin(origin) {
     if (origin === 'https://sys-ontrack.com') return true;
     if (/^https:\/\/[a-z0-9-]+\.sys-ontrack\.com$/.test(origin)) return true;
     if (origin === 'https://ontrack-sable.vercel.app') return true;
-    // Desenvolvimento local do sistema web (next dev). Já é um programa da
-    // própria máquina; as rotas dele ainda exigem o X-Agent-Token.
-    if (/^http:\/\/(localhost|127\.0\.0\.1):\d{2,5}$/.test(origin)) return true;
+    // Desenvolvimento local do sistema web (next dev): só as portas do projeto.
+    // v3.9.11 (item 12): antes qualquer porta de localhost passava.
+    if (DEV_ORIGINS.has(origin)) return true;
     return false;
 }
 

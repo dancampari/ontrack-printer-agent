@@ -12,7 +12,8 @@ class PrinterPDF {
 
         logger.info('PRINTER:PDF', `Baixando e processando PDF: ${storagePath}`);
 
-        const downloadPath = path.join(os.tmpdir(), `labelchef_${jobId}.pdf`);
+        // v3.9.11: prefixo OnTrack (era o do produto antigo) e id limpo para virar nome de arquivo.
+        const downloadPath = path.join(os.tmpdir(), `ontrack_${String(jobId).replace(/[^\w-]/g, '')}.pdf`);
 
         try {
             // Download do Supabase Storage
@@ -89,10 +90,8 @@ class PrinterPDF {
             // Em produção (Electron Installer), assets fia em 'resources/assets'
             sumatra = path.join(resourcesPath, 'assets', 'bin', 'SumatraPDF.exe');
         } else {
-            // Em desenvolvimento ou PKG (Legacy)
-            const isPkg = typeof process.pkg !== 'undefined';
-            const baseDir = isPkg ? path.dirname(process.execPath) : path.join(__dirname, '..', '..');
-            sumatra = path.join(baseDir, 'assets', 'bin', 'SumatraPDF.exe');
+            // Em desenvolvimento
+            sumatra = path.join(__dirname, '..', '..', 'assets', 'bin', 'SumatraPDF.exe');
         }
 
         if (fs.existsSync(sumatra)) return sumatra;

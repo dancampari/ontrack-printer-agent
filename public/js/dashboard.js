@@ -1,5 +1,5 @@
 /* ==================================================================================
-   LABELCHEF PRINTER AGENT - DASHBOARD FRONTEND LOGIC
+   ONTRACK AGENT - DASHBOARD FRONTEND LOGIC
    v3.0.4 - Refatorado com melhorias de UX e segurança
    ================================================================================== */
 
@@ -1410,10 +1410,11 @@ async function updateAction(action, body) {
     }
 }
 
+// v3.9.11 (item 18): DOMParser monta um documento inerte (não carrega imagens nem
+// roda onerror), ao contrário de innerHTML numa <div> da página.
 function stripHtml(s) {
-    const tmp = document.createElement('div');
-    tmp.innerHTML = s;
-    return tmp.textContent || tmp.innerText || '';
+    const doc = new DOMParser().parseFromString(String(s), 'text/html');
+    return (doc.body && doc.body.textContent) || '';
 }
 function escapeAttr(s) {
     return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));

@@ -8,7 +8,7 @@ const socket = require('../core/socket');
 const logger = require('../utils/logger');
 const pshost = require('../core/pshost');
 const wsBroadcast = require('../core/wsBroadcast');
-const { safePrinterName, isValidPrinterName } = require('../utils/printerValidator');
+const { safePrinterName, isValidPrinterName, isPrivateIPv4 } = require('../utils/printerValidator');
 const pkg = require('../../package.json');
 
 // Cache leve para /api/printers — evita PowerShell em cada poll do frontend.
@@ -149,8 +149,8 @@ const Controllers = {
             defaultPrinter: state.currentConfig.printerName || state.currentConfig.printerIdentifier || null,
             printerOnline: state.printerStatus ? !!state.printerStatus.isOnline : false,
             connStatus: state.connStatus,
-            // Estado do autoUpdater (espelhado via IPC do main.js)
-            update: state.updateStatus || { status: 'idle' },
+            // v3.9.11 (item 17): estado do auto-update saiu daqui — a tela do agent
+            // usa /api/update, e o /api/health fica aberto a qualquer programa.
         });
     },
 
@@ -165,7 +165,6 @@ const Controllers = {
 
         res.json({
             status: state.connStatus,
-            config: safeConfig,
             config: safeConfig,
             company: state.companyId,
             companyName: state.companyName,
@@ -190,8 +189,8 @@ const Controllers = {
             if (printerNickname && !isValidPrinterName(printerNickname)) {
                 return res.status(400).json({ ok: false, error: 'Apelido da impressora inválido.' });
             }
-            if (typeof printerIp !== 'string' || !/^\d{1,3}(\.\d{1,3}){3}$/.test(printerIp.trim())) {
-                return res.status(400).json({ ok: false, error: 'IP da impressora inválido.' });
+            if (!isPrivateIPv4(printerIp)) {
+                return res.status(400).json({ ok: false, error: 'IP da impressora inválido: use um endereço da rede local (ex.: 192.168.0.50).' });
             }
             if (printerPort && !/^\d{1,5}$/.test(String(printerPort).trim())) {
                 return res.status(400).json({ ok: false, error: 'Porta da impressora inválida.' });

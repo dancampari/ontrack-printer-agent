@@ -1,6 +1,7 @@
 const net = require('net');
 const logger = require('../utils/logger');
 const state = require('../config/state');
+const { isPrivateIPv4 } = require('../utils/printerValidator');
 
 class PrinterNetwork {
     async print(jobId, zplContent) {
@@ -14,8 +15,9 @@ class PrinterNetwork {
         }
 
         if (!ip) throw new Error('IP da impressora não configurado');
-
-        if (!ip) throw new Error('IP da impressora não configurado');
+        // v3.9.11: recibo bruto só vai para a rede local, nunca para a internet.
+        if (!isPrivateIPv4(ip)) throw new Error(`IP da impressora fora da rede local: ${ip}`);
+        if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Porta da impressora inválida');
 
         // ANTI-COLISÃO (Network): Se o Windows Spooler estiver usando a impressora, pausamos o acesso direto
         if (state.printerStatus && state.printerStatus.isBusy) {

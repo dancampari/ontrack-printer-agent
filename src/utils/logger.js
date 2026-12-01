@@ -2,13 +2,11 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-// Determina o diretório de dados correto (Compatível com PKG e Dev)
-const PROGRAM_DATA = process.env.ProgramData || 'C:\\ProgramData';
+// Diretório de dados: userData do Electron (instalado) ou ./data (desenvolvimento).
+// v3.9.11: removido o caminho do empacotamento antigo (pkg, pasta em ProgramData).
 const APP_DATA_DIR = process.env.USER_DATA_PATH
     ? path.join(process.env.USER_DATA_PATH, 'data')
-    : (typeof process.pkg !== 'undefined'
-        ? path.join(PROGRAM_DATA, 'LabelChefAgent')
-        : path.join(__dirname, '..', '..', 'data'));
+    : path.join(__dirname, '..', '..', 'data');
 
 // Garante que o diretório existe
 if (!fs.existsSync(APP_DATA_DIR)) {
@@ -43,6 +41,9 @@ function maskSensitiveData(text) {
     text = text.replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, (match) => {
         return `${match.substring(0, 4)}****-****`;
     });
+
+    // 5. v3.9.11 (item 17): e-mails viram "da***@gmail.com" no log e na tela.
+    text = text.replace(/\b([A-Za-z0-9._%+-]{1,2})[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/g, '$1***@$2');
 
     return text;
 }
