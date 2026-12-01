@@ -70,6 +70,20 @@ const SESSION_FILE = path.join(logger.getLogPath(), '..', 'session.secure');
 class Auth {
     constructor() {
         this.client = supabase;
+        // v3.9.10: "Manter conectado". Com ele ligado, a sessão fica em disco e é
+        // regravada a cada renovação; desligado, nada fica salvo.
+        this.manterConectado = false;
+
+        // v3.9.10 (item 8 da auditoria): o Supabase troca o refresh token a cada
+        // renovação (~1h) e o antigo deixa de valer. Antes a sessão só era gravada no
+        // login, então no boot seguinte a sessão em disco já estava vencida e o agent
+        // dependia da senha guardada. Agora cada renovação é gravada.
+        supabase.auth.onAuthStateChange((event, session) => {
+            if (!session || !this.manterConectado) return;
+            if (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN') {
+                this.persistSession(session).catch(() => {});
+            }
+        });
     }
 
     async init() {
@@ -96,7 +110,9 @@ class Auth {
                     sessionData = { access_token: sessionJson, refresh_token: sessionJson };
                 }
 
-                // Restaura a sessão no cliente Supabase
+                // Restaura a sessão no cliente Supabase. Se o access token venceu, o
+                // setSession renova e a sessão nova é gravada logo abaixo.
+                this.manterConectado = true;
                 const { data: restoredSession, error: sessionError } = await supabase.auth.setSession({
                     access_token: sessionData.access_token,
                     refresh_token: sessionData.refresh_token
@@ -104,9 +120,11 @@ class Auth {
 
                 if (sessionError || !restoredSession.user) {
                     logger.warn('AUTH', 'Token expirado ou inválido.', sessionError ? sessionError.message : '');
-                    this.logout();
+                    await this.logout();
                     return false; // Precisa relogar
                 }
+                // Grava já a sessão restaurada (pode ter sido renovada agora).
+                if (restoredSession.session) await this.persistSession(restoredSession.session);
 
                 // Sessão válida! Agora busca o context (company_id)
                 logger.info('AUTH', 'Sessão restaurada para usuário:', restoredSession.user.email);
@@ -118,7 +136,7 @@ class Auth {
         return false;
     }
 
-    async login(email, password) {
+    async login(email, password, { manterConectado = true } = {}) {
         logger.info('AUTH', `Tentativa de login para: ${email}`);
 
         const { data, error } = await supabase.auth.signInWithPassword({
@@ -134,8 +152,13 @@ class Auth {
         // Login Sucesso
         const success = await this.loadUserContext(data.user);
         if (success) {
-            // Salva sessão completa (access + refresh tokens) para persistência longa
-            await this.persistSession(data.session);
+            this.manterConectado = !!manterConectado;
+            if (this.manterConectado) {
+                // Salva sessão completa (access + refresh tokens) para persistência longa
+                await this.persistSession(data.session);
+            } else {
+                this.removeSessionFile();
+            }
         }
         return success;
     }
@@ -155,7 +178,7 @@ class Auth {
 
         if (!profile.tenant_id) {
             logger.error('AUTH', 'CRÍTICO: Usuário não tem empresa (tenant_id) vinculada. Acesso negado.');
-            await supabase.auth.signOut();
+            await supabase.auth.signOut({ scope: 'local' });
             return false;
         }
 
@@ -196,19 +219,24 @@ class Auth {
                 refresh_token: session.refresh_token
             });
             const encrypted = await safeEncrypt(sessionJson);
-            fs.writeFileSync(SESSION_FILE, encrypted);
+            fs.writeFileSync(SESSION_FILE, encrypted, { mode: 0o600 });
             logger.info('AUTH', 'Sessão salva em disco com segurança (SafeStorage).');
         } catch (e) {
             logger.error('AUTH', 'Falha ao salvar sessão em disco', e.message);
         }
     }
 
+    removeSessionFile() {
+        try { if (fs.existsSync(SESSION_FILE)) fs.unlinkSync(SESSION_FILE); } catch { /* ignore */ }
+    }
+
     async logout() {
-        await supabase.auth.signOut();
+        // v3.9.10 (item 9 da auditoria): scope 'local' encerra só a sessão deste
+        // agent. O padrão (global) derrubava o mesmo usuário no navegador e no celular.
+        this.manterConectado = false;
+        try { await supabase.auth.signOut({ scope: 'local' }); } catch { /* sem rede: limpa local mesmo assim */ }
         state.reset();
-        if (fs.existsSync(SESSION_FILE)) fs.unlinkSync(SESSION_FILE);
-        // Note: We do NOT clear saved credentials here, as "Remember Me" should persist across logouts based on user intent.
-        // If we want to offer "Forget Me", that would be a separate action or unchecking the box next time.
+        this.removeSessionFile();
         logger.info('AUTH', 'Logout efetuado.');
     }
 
@@ -218,20 +246,10 @@ class Auth {
         return path.join(logger.getLogPath(), '..', 'credentials.secure');
     }
 
-    async saveCredentials(email, password) {
-        try {
-            const data = JSON.stringify({ email, password });
-            const encrypted = await safeEncrypt(data);
-            fs.writeFileSync(this.getCredentialsPath(), encrypted);
-            logger.info('AUTH', 'Credenciais salvas com segurança.');
-            return true;
-        } catch (e) {
-            logger.error('AUTH', 'Erro ao salvar credenciais:', e.message);
-            return false;
-        }
-    }
-
-    async loadCredentials() {
+    // v3.9.10: a senha não é mais guardada. "Manter conectado" usa só a sessão
+    // (regravada a cada renovação). loadLegacyCredentials lê o arquivo antigo de quem
+    // atualizou, uma única vez, para entrar sem pedir a senha; depois ele é apagado.
+    async loadLegacyCredentials() {
         try {
             const filePath = this.getCredentialsPath();
             if (!fs.existsSync(filePath)) return null;

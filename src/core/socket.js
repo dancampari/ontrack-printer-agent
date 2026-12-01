@@ -1,6 +1,7 @@
 const state = require('../config/state');
 const logger = require('../utils/logger');
 const auth = require('./auth');
+const { STALE_JOB_MS } = require('./database');
 
 /**
  * Socket — Realtime + polling adaptativo.
@@ -148,11 +149,17 @@ class Socket {
     }
 
     async _drainPending() {
+        // v3.9.10 (item 10 da auditoria): "processing" recente pertence a quem está
+        // imprimindo — antes era buscado de novo a cada 20s e podia sair duas vezes.
+        // Só volta à fila se ficou parado mais de STALE_JOB_MS (agent fechou no meio).
+        const limite = new Date(Date.now() - STALE_JOB_MS).toISOString();
         const { data, error } = await auth.client
             .from('print_queue')
             .select('*')
             .eq('company_id', state.companyId)
-            .in('status', ['pending', 'processing']);
+            .or(`status.eq.pending,and(status.eq.processing,updated_at.lt."${limite}")`)
+            .order('created_at', { ascending: true })
+            .limit(50);
         if (error) throw error;
         if (data && data.length && this.handler) {
             logger.info('SOCKET', `Drenando ${data.length} job(s) pendente(s)`);

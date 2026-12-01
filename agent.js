@@ -129,6 +129,13 @@ async function bootstrap() {
     // 2. Configura Anti-Collision Module (Fila Local Sequencial)
     const jobQueue = [];
     const processedJobIds = new Set(); // Evita duplicidade (Realtime vs Polling)
+    // v3.9.10: trabalhos do banco já impressos por este agent (id → quando), por 24h.
+    const printedJobIds = new Map();
+    const PRINTED_TTL_MS = 24 * 60 * 60 * 1000;
+    setInterval(() => {
+        const limite = Date.now() - PRINTED_TTL_MS;
+        for (const [jobId, quando] of printedJobIds) if (quando < limite) printedJobIds.delete(jobId);
+    }, 60 * 60 * 1000).unref();
     let isProcessingQueue = false;
 
     const processJob = async (job) => {
@@ -143,12 +150,29 @@ async function bootstrap() {
         // incremento estava espalhado nos services e o caminho HTML não contava.
         state.stats.totalJobs++;
 
-        try {
-            // Jobs vindos do POST /api/local-print-batch NÃO existem no banco —
-            // não faz sentido tentar UPDATE em print_queue (no-op + round-trip à toa).
-            if (!isLocalJob) {
-                await database.updateJobStatus(id, 'processing');
+        // v3.9.10 (item 10 da auditoria): reserva antes de imprimir. Se outro agent
+        // (ou esta mesma fila, num ciclo anterior) já pegou o trabalho, não imprime.
+        // Jobs locais (/api/local-print*) não existem no banco e não precisam disso.
+        if (!isLocalJob) {
+            let reservado = false;
+            try {
+                reservado = await database.claimJob(id);
+            } catch (e) {
+                // Sem rede: não imprime agora e libera para o próximo ciclo tentar de novo.
+                logger.warn('JOB', `Não foi possível reservar o job ${id}; tenta no próximo ciclo.`, e.message);
+                state.stats.totalJobs--;
+                processedJobIds.delete(id);
+                return;
             }
+            if (!reservado) {
+                logger.info('JOB', `Job ${id} já está com outro agent ou foi concluído. Ignorado.`);
+                state.stats.totalJobs--;
+                setTimeout(() => processedJobIds.delete(id), 60000);
+                return;
+            }
+        }
+
+        try {
             // Revalida status da impressora antes de imprimir (substitui o polling de 5s)
             monitor.onDeviceChange('pre-print').catch(() => {});
 
@@ -184,6 +208,9 @@ async function bootstrap() {
             state.stats.lastJobTime = new Date();
 
             if (!isLocalJob) {
+                // Lembra por 24h que este agent já imprimiu: mesmo que a gravação de
+                // "printed" falhe, o trabalho não sai de novo daqui.
+                printedJobIds.set(id, Date.now());
                 await database.updateJobStatus(id, 'printed');
             }
             logger.info('JOB', `Job ${id} concluído com sucesso. (total=${state.stats.totalJobs}, ok=${state.stats.successJobs})`);
@@ -254,6 +281,11 @@ async function bootstrap() {
 
     // Handler apenas adiciona à fila
     socket.setHandler((job) => {
+        if (printedJobIds.has(job.id)) {
+            // Já saiu na impressora; só falta o banco saber. Tenta gravar de novo.
+            database.updateJobStatus(job.id, 'printed', null, { tentativas: 1 }).catch(() => {});
+            return;
+        }
         if (processedJobIds.has(job.id)) {
             logger.warn('QUEUE', `Job ${job.id} duplicado recebido. Ignorando.`);
             return;

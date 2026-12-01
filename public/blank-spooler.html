@@ -1,31 +1,50 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="pt-BR">
 <head>
     <meta charset="UTF-8">
+    <!--
+      v3.9.10: nada do recibo roda código nem carrega outra página. Só o script abaixo
+      (pelo hash) executa; atributos como onerror ficam bloqueados. O hash é conferido
+      em test/spooler-lock.test.js — mudou o script, rode o teste e atualize.
+    -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-RD7OIp0joVmW3QKZcIDHQ9MTQ2QkfXHGvbcpVMrC2uI='; style-src 'unsafe-inline'; img-src data: blob: https:; font-src data:; base-uri 'none'; form-action 'none'; frame-src 'none'">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Persistent Spooler</title>
 </head>
 <body>
     <div id="print-container"></div>
     <script>
-        // Listen for IPC messages to inject HTML
-        window.electronSpoolerAPI.onInjectHtml((event, { id, htmlContent, printerName, widthMicrons }) => {
-            const container = document.getElementById('print-container');
-            
-            // Clean up old content
-            container.innerHTML = '';
-            
-            // Inject new content
-            container.innerHTML = htmlContent;
-
-            // Use requestAnimationFrame to ensure the DOM has painted before sending back the ready signal.
-            // A slight timeout guarantees that any browser reflow has settled.
-            requestAnimationFrame(() => {
-                setTimeout(() => {
-                    window.electronSpoolerAPI.sendReadyToPrint(id, printerName, widthMicrons);
-                }, 50); // 50ms instead of 1200ms
+(function () {
+    // Tira do HTML recebido tudo que pode rodar código, carregar outra página ou navegar.
+    var PROIBIDOS = 'script,iframe,frame,frameset,object,embed,applet,base,link,meta,form,portal,noscript';
+    var LINKS = ['href', 'src', 'xlink:href', 'action', 'formaction', 'srcdoc'];
+    function limpar(html) {
+        var modelo = document.createElement('template');
+        modelo.innerHTML = String(html || '');
+        var raiz = modelo.content;
+        raiz.querySelectorAll(PROIBIDOS).forEach(function (el) { el.remove(); });
+        raiz.querySelectorAll('*').forEach(function (el) {
+            Array.prototype.slice.call(el.attributes).forEach(function (a) {
+                var nome = a.name.toLowerCase();
+                var valor = String(a.value).replace(/[\s\x00-\x1f]+/g, '').toLowerCase();
+                var perigoso = nome.indexOf('on') === 0
+                    || (LINKS.indexOf(nome) >= 0 && /^(javascript|vbscript|data:text\/html)/.test(valor));
+                if (perigoso) el.removeAttribute(a.name);
             });
         });
+        return raiz;
+    }
+    window.electronSpoolerAPI.onInjectHtml(function (dados) {
+        var container = document.getElementById('print-container');
+        container.replaceChildren(limpar(dados.htmlContent));
+        // Espera o navegador desenhar antes de avisar que pode imprimir.
+        requestAnimationFrame(function () {
+            setTimeout(function () {
+                window.electronSpoolerAPI.sendReadyToPrint(dados.id);
+            }, 50);
+        });
+    });
+})();
     </script>
 </body>
 </html>

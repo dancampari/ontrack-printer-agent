@@ -26,20 +26,15 @@ const Controllers = {
 
     // Rota: POST /login
     login: async (req, res) => {
-        const { email, password, remember } = req.body;
+        const { email, password, remember } = req.body || {};
         try {
-            const success = await auth.login(email, password);
+            // v3.9.10: "Manter conectado" guarda só a sessão (renovada sozinha), nunca a senha.
+            const success = await auth.login(email, password, { manterConectado: !!remember });
             if (success) {
                 // Login manual bem-sucedido: limpa flag de logout explícito
                 state.explicitLogout = false;
-
-                // Handle "Remember Me"
-                if (remember) {
-                    await auth.saveCredentials(email, password);
-                } else {
-                    // If user explicitly uncheck remember, we clear any previously saved ones
-                    await auth.clearCredentials();
-                }
+                // Apaga a senha guardada por versões antigas, se houver.
+                await auth.clearCredentials();
 
                 // Após login, tenta sync de config
                 const hasConfig = await database.syncConfig();
@@ -85,16 +80,22 @@ const Controllers = {
                 return res.json({ ok: false, reason: 'explicit_logout' });
             }
 
-            // Try to load saved credentials
-            const creds = await auth.loadCredentials();
-            if (!creds || !creds.email || !creds.password) {
-                return res.json({ ok: false, reason: 'no_credentials' });
+            // v3.9.10: entra pela sessão salva (renovada a cada hora). A senha não é
+            // mais guardada.
+            let success = await auth.init();
+
+            // Migração de quem atualizou: se a sessão antiga já tinha vencido, usa uma
+            // única vez a senha que a versão anterior guardou e apaga o arquivo. Daqui
+            // em diante a sessão se mantém sozinha.
+            if (!success) {
+                const creds = await auth.loadLegacyCredentials();
+                await auth.clearCredentials();
+                if (!creds || !creds.email || !creds.password) {
+                    return res.json({ ok: false, reason: 'no_credentials' });
+                }
+                logger.info('AUTH', 'Entrando uma última vez com a senha guardada pela versão anterior (será apagada).');
+                success = await auth.login(creds.email, creds.password, { manterConectado: true });
             }
-
-            logger.info('AUTH', `Tentando auto-login para: ${creds.email}`);
-
-            // Attempt login with saved credentials
-            const success = await auth.login(creds.email, creds.password);
             if (success) {
                 // Após login, tenta sync de config
                 const hasConfig = await database.syncConfig();

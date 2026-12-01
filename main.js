@@ -5,6 +5,7 @@ const fs = require('fs');
 const { fork } = require('child_process');
 const { autoUpdater } = require('electron-updater');
 const { isValidPrinterName } = require('./src/utils/printerValidator');
+const { lockSpooler, isSpoolerUrl, SPOOLER_FILE } = require('./src/utils/spoolerGuard');
 
 // ── Auto-update via GitHub Releases ──────────────────────────────────────────
 // Estratégia profissional, controle MANUAL:
@@ -169,6 +170,8 @@ function actionSkipVersion(version) {
 
 let mainWindow;
 let persistentSpoolerWindow = null;
+// id → { printerName, widthMicrons } dos recibos enviados ao spooler e ainda não impressos.
+const pendingSpoolerJobs = new Map();
 let tray;
 let agentProcess;
 
@@ -204,6 +207,7 @@ if (!app.requestSingleInstanceLock()) {
             });
         }
 
+        registerSpoolerReadyHandler();
         createPersistentSpooler(); // Cria o Spooler Invisível
         startAgent(); // Inicia o motor
 
@@ -358,16 +362,36 @@ function createPersistentSpooler() {
             offscreen: true,
             // Throttling: timers/animations pausam quando a janela está oculta (que é sempre).
             backgroundThrottling: true,
+            // v3.9.10: sessão própria — as travas de permissão não afetam a tela do agent.
+            partition: 'spooler',
             preload: path.join(__dirname, 'preloadSpooler.js')
         }
     });
     // Reduz FPS do compositor offscreen ao mínimo — só precisamos do frame pra imprimir
     try { persistentSpoolerWindow.webContents.setFrameRate(1); } catch { /* electron < 12 */ }
-    persistentSpoolerWindow.loadFile(path.join(__dirname, 'public/blank-spooler.html'));
-    
-    // Configura o handler de retorno do print (quando a página avisa que renderizou)
-    ipcMain.on('spooler-ready-to-print', (event, { id, printerName, widthMicrons }) => {
-        if (!persistentSpoolerWindow) return;
+    // v3.9.10: sem navegação, sem janelas novas, sem permissões (item 3 da auditoria).
+    lockSpooler(persistentSpoolerWindow.webContents, (motivo, url) => {
+        console.warn(`[SPOOLER] ${motivo} bloqueada: ${String(url).slice(0, 120)}`);
+    });
+    persistentSpoolerWindow.loadFile(SPOOLER_FILE);
+}
+
+// Handler de retorno do print (quando a página avisa que renderizou). Registrado uma vez
+// só: antes ficava dentro de createPersistentSpooler e duplicava se a janela fosse recriada.
+function registerSpoolerReadyHandler() {
+    ipcMain.on('spooler-ready-to-print', (event, payload) => {
+        if (!persistentSpoolerWindow || persistentSpoolerWindow.isDestroyed()) return;
+        // v3.9.10: só vale o aviso da própria janela do spooler, ainda na página local.
+        if (event.sender !== persistentSpoolerWindow.webContents || !isSpoolerUrl(event.sender.getURL())) {
+            console.warn('[SPOOLER] aviso de impressão ignorado: origem inesperada.');
+            return;
+        }
+        // Impressora e largura vêm do que o main mandou, nunca do que a página devolve.
+        const id = payload && payload.id;
+        const job = pendingSpoolerJobs.get(id);
+        if (!job) return;
+        pendingSpoolerJobs.delete(id);
+        const { printerName, widthMicrons } = job;
 
         // Defesa em profundidade: o agent.js já valida antes do IPC, mas
         // nunca queremos chegar a `webContents.print` com deviceName vazio —
@@ -565,6 +589,17 @@ function startAgent() {
                 createPersistentSpooler();
             }
 
+            // v3.9.10: se a janela saiu da página local (não deveria, com as travas),
+            // recria e recusa este recibo em vez de entregá-lo a outra página.
+            const urlAtual = persistentSpoolerWindow.webContents.getURL();
+            if (urlAtual && !isSpoolerUrl(urlAtual)) {
+                console.warn(`[SPOOLER] janela fora da página local (${urlAtual.slice(0, 120)}); recriando.`);
+                try { persistentSpoolerWindow.destroy(); } catch { /* noop */ }
+                createPersistentSpooler();
+                agentProcess.send({ type: 'PRINT_HTML_RESULT', id, success: false, error: 'Janela de impressão reiniciada por segurança. Tente de novo.' });
+                return;
+            }
+
             try {
                 // Parse a largura exigida pelo layout
                 const match = (htmlContent || "").match(/@page\s*\{[^}]*size:\s*([0-9.]+)\s*mm/i);
@@ -572,6 +607,9 @@ function startAgent() {
                 const widthMicrons = Math.round((Number.isFinite(widthMm) ? widthMm : 72) * 1000);
 
                 // Dispara mensagem IPC para a janela renderizar o conteúdo via Preload Script
+                pendingSpoolerJobs.set(id, { printerName, widthMicrons });
+                // Evita acumular se a página nunca responder (o agent já tem timeout próprio).
+                setTimeout(() => pendingSpoolerJobs.delete(id), 120_000);
                 persistentSpoolerWindow.webContents.send('inject-html-for-print', {
                     id,
                     htmlContent,

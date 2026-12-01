@@ -2,6 +2,9 @@ const state = require('../config/state');
 const logger = require('../utils/logger');
 const auth = require('./auth'); // Para acessar o client supabase
 
+/** Trabalho "processing" parado há mais que isso é considerado abandonado (agent fechou no meio). */
+const STALE_JOB_MS = 10 * 60 * 1000;
+
 class Database {
     get supabase() {
         return auth.client;
@@ -165,21 +168,53 @@ class Database {
         }
     }
 
-    async updateJobStatus(id, status, errorMsg = null) {
-        if (!state.isAuthenticated()) return;
-        try {
-            await this.supabase
-                .from('print_queue')
-                .update({
-                    status,
-                    error_message: errorMsg,
-                    updated_at: new Date()
-                })
-                .eq('id', id);
-        } catch (e) {
-            logger.error('DB', 'Erro ao atualizar status do job ' + id, e.message);
+    /**
+     * v3.9.10 (item 10 da auditoria): reserva o trabalho antes de imprimir.
+     * Só um agent consegue: a atualização exige que o trabalho ainda esteja
+     * "pending" — ou "processing" parado há mais de STALE_JOB_MS (o agent que o
+     * pegou fechou no meio). Devolve true se a reserva foi nossa.
+     */
+    async claimJob(id) {
+        if (!state.isAuthenticated()) return false;
+        const limite = new Date(Date.now() - STALE_JOB_MS).toISOString();
+        const { data, error } = await this.supabase
+            .from('print_queue')
+            .update({ status: 'processing', error_message: null, updated_at: new Date().toISOString() })
+            .eq('id', id)
+            .or(`status.eq.pending,and(status.eq.processing,updated_at.lt."${limite}")`)
+            .select('id');
+        if (error) throw new Error(error.message);
+        return Array.isArray(data) && data.length > 0;
+    }
+
+    /**
+     * Grava o status. Antes um erro de rede aqui passava em silêncio e o trabalho
+     * ficava "processing" — e era impresso de novo no próximo ciclo. Agora tenta
+     * algumas vezes e devolve se conseguiu.
+     */
+    async updateJobStatus(id, status, errorMsg = null, { tentativas = 3 } = {}) {
+        if (!state.isAuthenticated()) return false;
+        for (let i = 1; i <= tentativas; i++) {
+            try {
+                const { error } = await this.supabase
+                    .from('print_queue')
+                    .update({
+                        status,
+                        error_message: errorMsg,
+                        updated_at: new Date().toISOString()
+                    })
+                    .eq('id', id);
+                if (!error) return true;
+                logger.warn('DB', `Status do job ${id} não gravado (tentativa ${i}/${tentativas})`, error.message);
+            } catch (e) {
+                logger.warn('DB', `Status do job ${id} não gravado (tentativa ${i}/${tentativas})`, e.message);
+            }
+            if (i < tentativas) await new Promise((r) => setTimeout(r, 1000 * i * i));
         }
+        logger.error('DB', `Não foi possível gravar o status "${status}" do job ${id}.`);
+        return false;
     }
 }
 
 module.exports = new Database();
+module.exports.STALE_JOB_MS = STALE_JOB_MS;
