@@ -376,6 +376,35 @@ function createPersistentSpooler() {
     persistentSpoolerWindow.loadFile(SPOOLER_FILE);
 }
 
+// v3.11.0: a janela fica estrangulada (1 quadro/s, timers lentos) para não gastar nada
+// parada. Isso somava cerca de 1 s de espera em cada recibo do lote. Enquanto há recibo
+// para imprimir ela fica acordada (60 quadros/s, sem estrangular) e volta a dormir alguns
+// segundos depois do último.
+const SPOOLER_DORME_APOS_MS = 5000;
+let spoolerDormirTimer = null;
+function spoolerContents() {
+    return persistentSpoolerWindow && !persistentSpoolerWindow.isDestroyed() ? persistentSpoolerWindow.webContents : null;
+}
+function agendarSonoDoSpooler() {
+    if (spoolerDormirTimer) clearTimeout(spoolerDormirTimer);
+    spoolerDormirTimer = setTimeout(() => {
+        spoolerDormirTimer = null;
+        const wc = spoolerContents();
+        if (!wc) return;
+        try { wc.setBackgroundThrottling(true); } catch { /* noop */ }
+        try { wc.setFrameRate(1); } catch { /* noop */ }
+    }, SPOOLER_DORME_APOS_MS);
+}
+function acordarSpooler() {
+    const wc = spoolerContents();
+    if (wc) {
+        try { wc.setBackgroundThrottling(false); } catch { /* noop */ }
+        try { wc.setFrameRate(60); } catch { /* noop */ }
+    }
+    // Se a página nunca responder, volta a dormir sozinha.
+    agendarSonoDoSpooler();
+}
+
 // Handler de retorno do print (quando a página avisa que renderizou). Registrado uma vez
 // só: antes ficava dentro de createPersistentSpooler e duplicava se a janela fosse recriada.
 function registerSpoolerReadyHandler() {
@@ -415,6 +444,7 @@ function registerSpoolerReadyHandler() {
             pageSize: { width: widthMicrons, height: 297000 },
             margins: { marginType: 'none' }
         }, (success, failureReason) => {
+            agendarSonoDoSpooler();
             // Avisa de volta ao processo agent.js
             if (agentProcess) {
                 if (success) {
@@ -608,6 +638,7 @@ function startAgent() {
 
                 // Dispara mensagem IPC para a janela renderizar o conteúdo via Preload Script
                 pendingSpoolerJobs.set(id, { printerName, widthMicrons });
+                acordarSpooler();
                 // Evita acumular se a página nunca responder (o agent já tem timeout próprio).
                 setTimeout(() => pendingSpoolerJobs.delete(id), 120_000);
                 persistentSpoolerWindow.webContents.send('inject-html-for-print', {

@@ -119,6 +119,11 @@ function requestHtmlPrint(id, htmlContent, printerName) {
 global.requestTestPrint = requestTestPrint;
 global.requestHtmlPrint = requestHtmlPrint;
 
+/** Intervalo entre um trabalho e o próximo da fila. */
+const INTERVALO_ENTRE_JOBS_MS = 150;
+/** Checagem da impressora antes de imprimir: no máximo uma vez neste intervalo. */
+const PRE_PRINT_REFRESH_MIN_MS = 15_000;
+
 async function bootstrap() {
     logger.init();
     logger.info('MAIN', `=== ONTRACK AGENT v${require('./package.json').version} ===`);
@@ -173,8 +178,13 @@ async function bootstrap() {
         }
 
         try {
-            // Revalida status da impressora antes de imprimir (substitui o polling de 5s)
-            monitor.onDeviceChange('pre-print').catch(() => {});
+            // Revalida status da impressora antes de imprimir (substitui o polling de 5s).
+            // v3.11.0: no máximo uma vez a cada 15 s. Num lote de recibos, a consulta ao
+            // Windows a cada recibo disputava a máquina com a própria impressão.
+            const ultimaChecagem = new Date(state.printerStatus.lastCheck || 0).getTime();
+            if (!Number.isFinite(ultimaChecagem) || Date.now() - ultimaChecagem > PRE_PRINT_REFRESH_MIN_MS) {
+                monitor.onDeviceChange('pre-print').catch(() => {});
+            }
 
             if (job_type === 'pdf') {
                 const pName = safePrinterName(state.currentConfig.printerName, printer_name);
@@ -251,8 +261,9 @@ async function bootstrap() {
                 } catch (e) {
                     logger.error('QUEUE', 'Erro no processamento de um job individual', e.message);
                 }
-                // Pequeno delay para dar respiro ao spooler/socket
-                await new Promise(r => setTimeout(r, 500));
+                // Pequeno respiro ao spooler/socket entre um trabalho e outro.
+                // v3.11.0: 150 ms (eram 500 ms). O spooler do Windows já enfileira.
+                await new Promise(r => setTimeout(r, INTERVALO_ENTRE_JOBS_MS));
             }
         } catch (e) {
             logger.error('QUEUE', 'Erro fatal na execução da fila', e.stack);
@@ -265,7 +276,7 @@ async function bootstrap() {
     };
 
     // Exposto para o controller (POST /api/local-print-batch) usar a mesma fila
-    // sequencial que o Realtime usa. Garante ordem + mutex + delay de 500ms entre jobs.
+    // sequencial que o Realtime usa. Garante ordem + mutex + um pequeno intervalo entre jobs.
     global.enqueueLocalJob = (job) => {
         if (!job || !job.id) return false;
         if (processedJobIds.has(job.id)) {
