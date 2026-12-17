@@ -1,6 +1,8 @@
 const CONSTANTS = {
     SUPABASE_URL: "https://dwkgbggxubtqdohntkyr.supabase.co",
-    SUPABASE_ANON_KEY: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR3a2diZ2d4dWJ0cWRvaG50a3lyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzAyOTc1MTEsImV4cCI6MjA4NTg3MzUxMX0.yl_o9SYk1RstdRKUTGu0BjWEudynIuZ4bk2mtTz4dhc",
+    // Chave pública nova do Supabase (sb_publishable_). A anon antiga (JWT) deixa de
+    // funcionar no fim de 2026. Pública por natureza: quem protege o banco é o RLS.
+    SUPABASE_ANON_KEY: "sb_publishable_rdtU3PPaApOo8hGMx08-qw_FE96dyF3",
 
     // Configurações Padrão
     HTTP_PORT: 9876,

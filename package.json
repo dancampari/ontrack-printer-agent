@@ -1,20 +1,20 @@
 {
   "name": "ontrack-printer-agent",
   "productName": "OnTrack Agent",
-  "version": "3.11.0",
+  "version": "3.11.1",
   "author": "OnTrack",
-  "description": "Agente de impressão térmica para o sistema OnTrack",
+  "description": "Agente de impressÃ£o tÃ©rmica para o sistema OnTrack",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder",
     "release": "electron-builder --publish always",
-    "test": "node --test --test-concurrency=1 test/regression.test.js test/printer-validator.test.js test/pshost.test.js test/printer-usb.test.js test/monitor-queries.test.js test/ws-broadcast.test.js test/security-v399.test.js test/v3910.test.js test/v3911.test.js test/v3110.test.js",
+    "test": "node --test --test-concurrency=1 test/regression.test.js test/printer-validator.test.js test/pshost.test.js test/printer-usb.test.js test/monitor-queries.test.js test/ws-broadcast.test.js test/security-v399.test.js test/v3910.test.js test/v3911.test.js test/v3110.test.js test/v3111.test.js",
     "predist": "npm test",
     "prerelease": "npm test"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.47.10",
+    "@supabase/supabase-js": "^2.119.2",
     "body-parser": "^1.20.3",
     "cors": "^2.8.6",
     "electron-updater": "^6.8.12",
